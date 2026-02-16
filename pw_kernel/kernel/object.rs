@@ -164,6 +164,31 @@ pub trait KernelObject<K: Kernel>: Any + Send + Sync {
     fn process_join(&self, kernel: K) -> Result<()> {
         Err(Error::Unimplemented)
     }
+
+    /// Set `Signals::USER` on the peer's object.
+    ///
+    /// For channel objects, this raises USER on the paired peer (initiator ↔ handler).
+    ///
+    /// # Errors
+    /// - `Unimplemented` if the object does not support peer signaling
+    /// - `FailedPrecondition` if there is no active peer (e.g., handler has no initiator wired)
+    #[allow(unused_variables)]
+    fn object_set_peer_user_signal(&self, kernel: K) -> Result<()> {
+        Err(Error::Unimplemented)
+    }
+
+    /// Clear `Signals::USER` on this object.
+    ///
+    /// The observer (owner) calls this after processing a USER signal to
+    /// explicitly clear it. Modeled after IRQ semantics: only the handler
+    /// (owner) clears the signal, never the notifier (peer).
+    ///
+    /// # Errors
+    /// - `Unimplemented` if the object does not have an `ObjectBase`
+    #[allow(unused_variables)]
+    fn object_clear_user_signal(&self, kernel: K) -> Result<()> {
+        Err(Error::Unimplemented)
+    }
 }
 
 trait WaiterState<K: Kernel> {
@@ -367,7 +392,7 @@ impl<K: Kernel> ObjectBase<K> {
     ) -> Result<WaitReturn> {
         let state = self.state.lock(kernel);
 
-        // Skip waiting if signals are already pending.
+        // Skip waiting if any of the requested signals are already pending.
         if state.active_signals.intersects(signal_mask) {
             return Ok(WaitReturn {
                 user_data: 0,
@@ -392,6 +417,29 @@ impl<K: Kernel> ObjectBase<K> {
         let mut state = self.state.lock(kernel);
         state.active_signals = update_fn(state.active_signals);
         self.signal_impl_locked(kernel, sched, state)
+    }
+
+    /// Raise additional signals on this object (OR with existing signals).
+    ///
+    /// Unlike `signal()`, this preserves existing signals and adds new ones.
+    /// This is the correct method for raising USER or other notification signals
+    /// without disturbing READABLE/WRITEABLE state.
+    pub fn raise(&self, kernel: K, signals: Signals) {
+        let sched = kernel.get_scheduler().lock(kernel);
+        let mut state = self.state.lock(kernel);
+        state.active_signals = state.active_signals | signals;
+        let _ = self.signal_impl_locked(kernel, sched, state);
+    }
+
+    /// Clear signals on this object (AND-NOT with existing signals).
+    ///
+    /// This is the counterpart to `raise()`. Clears the specified signal bits
+    /// without disturbing other active signals.
+    pub fn lower(&self, kernel: K, signals: Signals) {
+        let sched = kernel.get_scheduler().lock(kernel);
+        let mut state = self.state.lock(kernel);
+        state.active_signals = state.active_signals & !signals;
+        let _ = self.signal_impl_locked(kernel, sched, state);
     }
 
     // Hint to avoid monomorphization bloat.

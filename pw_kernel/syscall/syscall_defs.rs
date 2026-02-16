@@ -86,7 +86,7 @@
 //! The handler's only ways of communicating with the initiator are by
 //! - responding to an initiated transaction
 //! - raising `Signals::USER` on the initiator by calling
-//!   [`object_raise_peer_user_signal()`]
+//!   [`object_set_peer_user_signal()`]
 //!
 //! #### Initiator Signals
 //! - `Signals::WRITABLE` indicates there is no pending transaction and one
@@ -95,8 +95,8 @@
 //!   pending transaction.  Cleared on transaction initiation.
 //! - `Signals::ERROR` indicates pending transaction has an error.  Cleared
 //!   when the initiator is waited on.
-//! - `Signals::USER` indicates the handler calls [`object_raise_peer_user_signal()`].
-//!   Cleared when the initiator is waited on.
+//! - `Signals::USER` indicates the handler calls [`object_set_peer_user_signal()`].
+//!   Cleared when the initiator calls [`object_clear_user_signal()`].
 //!
 //! #### Handler Signals
 //! - `Signals::READABLE` indicates there is a pending transaction.  Cleared when
@@ -106,8 +106,8 @@
 //! - `Signals::ERROR` indicates a pending transaction error.  No error states
 //!   are defined at the moment.  In the future an error may be raised when
 //!   the remote peer closes.
-//! - `Signals::USER` indicates the initiator calls [`object_raise_peer_user_signal()`].
-//!   Cleared when the initiator is waited on.
+//! - `Signals::USER` indicates the initiator calls [`object_set_peer_user_signal()`].
+//!   Cleared when the handler calls [`object_clear_user_signal()`].
 //!
 //! ### Wait Group
 //! Wait groups provide a mechanism for waiting on multiple handles at once.
@@ -165,7 +165,8 @@
 //!
 //! ### Generic Syscalls
 //! - [`object_wait()`]
-//! - [`object_raise_peer_user_signal()`]
+//! - [`object_set_peer_user_signal()`]
+//! - [`object_clear_user_signal()`]
 //!
 //! ### Channel Initiator Syscalls
 //! - [`channel_transact()`]
@@ -307,6 +308,8 @@ pub enum SysCallId {
     ProcessStart = 0x000d,
     ProcessTerminate = 0x000e,
     ProcessJoin = 0x000f,
+    RaisePeerUserSignal = 0x0010,
+    ClearUserSignal = 0x0011,
 
     // System calls prefixed with 0xF000 are reserved development/debugging use.
     DebugPutc = 0xf000,
@@ -515,11 +518,27 @@ unsafe extern "C" {
     ///   region in this processes' address space.
     pub fn channel_respond(object_handle: u32, buffer: *mut u8, buffer_len: usize) -> isize;
 
-    /// Raise `Signals::USER` on a paired object's peer
+    /// Set `Signals::USER` on a paired object's peer.
     ///
-    /// Since channels are unidirectional, this serves as a way for the handler
-    /// to signal the initiator.
-    pub fn object_raise_peer_user_signal(object_handle: u32) -> isize;
+    /// Since channels are unidirectional, this serves as a way for either peer
+    /// to notify the other. Modeled after IRQ semantics: the notifier raises,
+    /// the observer clears via [`object_clear_user_signal()`].
+    ///
+    /// # Returns
+    /// - `0`: On success.
+    /// - [`Error::Unimplemented`]: `object_handle` does not support peer signaling.
+    /// - [`Error::FailedPrecondition`]: No active peer (e.g., handler not yet wired).
+    pub fn object_set_peer_user_signal(object_handle: u32) -> isize;
+
+    /// Clear `Signals::USER` on this object.
+    ///
+    /// The observer (owner) calls this after processing a USER signal.
+    /// Only the owner should clear their own signal — never the peer.
+    ///
+    /// # Returns
+    /// - `0`: On success.
+    /// - [`Error::Unimplemented`]: `object_handle` does not support user signals.
+    pub fn object_clear_user_signal(object_handle: u32) -> isize;
 
     /// Acknowledges the signaled interrupts allowing them to be signaled again.
     ///
@@ -641,6 +660,12 @@ pub trait SysCallInterface {
     fn process_start(object_handle: u32) -> Result<()>;
     fn process_terminate(object_handle: u32) -> Result<()>;
     fn process_join(object_handle: u32) -> Result<()>;
+
+    /// Set `Signals::USER` on the peer's channel object.
+    fn object_set_peer_user_signal(object_handle: u32) -> Result<()>;
+
+    /// Clear `Signals::USER` on this object.
+    fn object_clear_user_signal(object_handle: u32) -> Result<()>;
 
     fn debug_putc(a: u32) -> Result<u32>;
     // TODO: Consider adding an feature flagged PowerManager object and move

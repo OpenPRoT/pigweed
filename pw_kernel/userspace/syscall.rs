@@ -118,6 +118,28 @@ pub fn interrupt_ack(object_handle: u32, signal_mask: Signals) -> Result<()> {
     SysCall::interrupt_ack(object_handle, signal_mask)
 }
 
+/// Set `Signals::USER` on the peer's channel object.
+///
+/// The notifier calls this to signal the observer on the other side of the
+/// channel. Modeled after IRQ semantics: notifier raises, observer clears.
+///
+/// For initiators, this signals the handler.
+/// For handlers, this signals the initiator (requires the channel to have been
+/// initialized via `set_initiator()`, which happens automatically at system startup).
+#[inline(always)]
+pub fn object_set_peer_user_signal(object_handle: u32) -> Result<()> {
+    SysCall::object_set_peer_user_signal(object_handle)
+}
+
+/// Clear `Signals::USER` on this object.
+///
+/// The observer (owner) calls this after processing a USER signal. Only the
+/// owner should clear their own signal — never the peer.
+#[inline(always)]
+pub fn object_clear_user_signal(object_handle: u32) -> Result<()> {
+    SysCall::object_clear_user_signal(object_handle)
+}
+
 #[inline(always)]
 pub fn debug_putc(c: char) -> Result<u32> {
     SysCall::debug_putc(c.into())
