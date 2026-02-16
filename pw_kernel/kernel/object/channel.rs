@@ -19,6 +19,7 @@ use time::Instant;
 use crate::Kernel;
 use crate::object::{KernelObject, ObjectBase, Signals, SyscallBuffer, WaitReturn};
 use crate::sync::mutex::Mutex;
+use crate::sync::spinlock::SpinLock;
 
 struct Transaction<K: Kernel> {
     send_buffer: SyscallBuffer,
@@ -28,6 +29,16 @@ struct Transaction<K: Kernel> {
 
 pub struct ChannelHandlerObject<K: Kernel> {
     base: ObjectBase<K>,
+    // SpinLock is used rather than UnsafeCell because the type system cannot
+    // guarantee set_initiator() is only called before threads start. The lock
+    // is always uncontended at runtime; cost is a few atomic instructions.
+    //
+    // TODO: Eliminate this SpinLock by introducing a `new_channel_pair()`
+    // constructor that allocates `ChannelHandlerObject` and
+    // `ChannelInitiatorObject` together, wiring the back-reference at creation
+    // time so no post-construction `set_initiator()` call is needed.
+    // See: https://partnerissuetracker.corp.google.com/issues/493955030
+    initiator: SpinLock<K, Option<ForeignRc<K::AtomicUsize, ChannelInitiatorObject<K>>>>,
     active_transaction: Mutex<K, Option<Transaction<K>>>,
 }
 
@@ -35,8 +46,20 @@ impl<K: Kernel> ChannelHandlerObject<K> {
     pub fn new(kernel: K) -> Self {
         Self {
             base: ObjectBase::new(),
+            initiator: SpinLock::new(None),
             active_transaction: Mutex::new(kernel, None),
         }
+    }
+
+    /// Binds the paired initiator back-reference.
+    ///
+    /// Must be called once at system startup before any threads are started.
+    pub fn set_initiator(
+        &self,
+        kernel: K,
+        initiator: Option<ForeignRc<K::AtomicUsize, ChannelInitiatorObject<K>>>,
+    ) {
+        *self.initiator.lock(kernel) = initiator;
     }
 }
 
@@ -86,6 +109,18 @@ impl<K: Kernel> KernelObject<K> for ChannelHandlerObject<K> {
             .initiator
             .base
             .signal(kernel, |_| Signals::READABLE);
+        Ok(())
+    }
+
+    fn object_raise_peer_user_signal(&self, kernel: K) -> Result<()> {
+        // Lock to read the initiator reference, clone it, then release the
+        // lock before calling raise() to avoid holding two SpinLocks
+        // simultaneously (initiator lock + ObjectBase state lock).
+        let initiator = self.initiator.lock(kernel).clone();
+        let Some(initiator) = initiator else {
+            return Err(Error::FailedPrecondition);
+        };
+        initiator.base.raise(kernel, Signals::USER);
         Ok(())
     }
 }
@@ -162,6 +197,14 @@ impl<K: Kernel> KernelObject<K> for ChannelInitiatorObject<K> {
     fn channel_async_cancel(&self, kernel: K) -> Result<()> {
         self.finish_transaction(kernel).map(|_| ())
     }
+
+    fn object_raise_peer_user_signal(&self, kernel: K) -> Result<()> {
+        // Initiator raises USER signal on the handler.
+        // We use raise() to OR the USER signal without disturbing other signals
+        // (e.g., READABLE from a pending transaction).
+        self.handler.base.raise(kernel, Signals::USER);
+        Ok(())
+    }
 }
 
 impl<K: Kernel> ChannelInitiatorObject<K> {
@@ -199,7 +242,9 @@ impl<K: Kernel> ChannelInitiatorObject<K> {
             signals - (Signals::READABLE | Signals::WRITEABLE)
         });
 
-        self.handler.base.signal(kernel, |_| Signals::READABLE);
+        // Use raise() instead of signal() to preserve any USER signal that
+        // may have been raised on the handler before the transaction.
+        self.handler.base.raise(kernel, Signals::READABLE);
 
         Ok(())
     }

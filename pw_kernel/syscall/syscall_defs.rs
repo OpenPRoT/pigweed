@@ -86,7 +86,7 @@
 //! The handler's only ways of communicating with the initiator are by
 //! - responding to an initiated transaction
 //! - raising `Signals::USER` on the initiator by calling
-//!   [`object_raise_peer_user_signal()`]
+//!   `object_raise_peer_user_signal()`
 //!
 //! #### Initiator Signals
 //! - `Signals::WRITABLE` indicates there is no pending transaction and one
@@ -95,7 +95,7 @@
 //!   pending transaction.  Cleared on transaction initiation.
 //! - `Signals::ERROR` indicates pending transaction has an error.  Cleared
 //!   when the initiator is waited on.
-//! - `Signals::USER` indicates the handler calls [`object_raise_peer_user_signal()`].
+//! - `Signals::USER` indicates the handler calls `object_raise_peer_user_signal()`.
 //!   Cleared when the initiator is waited on.
 //!
 //! #### Handler Signals
@@ -106,7 +106,7 @@
 //! - `Signals::ERROR` indicates a pending transaction error.  No error states
 //!   are defined at the moment.  In the future an error may be raised when
 //!   the remote peer closes.
-//! - `Signals::USER` indicates the initiator calls [`object_raise_peer_user_signal()`].
+//! - `Signals::USER` indicates the initiator calls `object_raise_peer_user_signal()`.
 //!   Cleared when the initiator is waited on.
 //!
 //! ### Wait Group
@@ -307,6 +307,7 @@ pub enum SysCallId {
     ProcessStart = 0x000d,
     ProcessTerminate = 0x000e,
     ProcessJoin = 0x000f,
+    RaisePeerUserSignal = 0x0010,
 
     // System calls prefixed with 0xF000 are reserved development/debugging use.
     DebugPutc = 0xf000,
@@ -641,6 +642,9 @@ pub trait SysCallInterface {
     fn process_start(object_handle: u32) -> Result<()>;
     fn process_terminate(object_handle: u32) -> Result<()>;
     fn process_join(object_handle: u32) -> Result<()>;
+
+    /// Raise the USER signal on the peer's channel object.
+    fn object_raise_peer_user_signal(object_handle: u32) -> Result<()>;
 
     fn debug_putc(a: u32) -> Result<u32>;
     // TODO: Consider adding an feature flagged PowerManager object and move

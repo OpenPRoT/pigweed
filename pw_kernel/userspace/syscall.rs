@@ -118,6 +118,16 @@ pub fn interrupt_ack(object_handle: u32, signal_mask: Signals) -> Result<()> {
     SysCall::interrupt_ack(object_handle, signal_mask)
 }
 
+/// Raise the USER signal on the peer's channel object.
+///
+/// For initiators, this signals the handler.
+/// For handlers, this signals the initiator (requires the channel to have been
+/// initialized via `set_initiator()`, which happens automatically at system startup).
+#[inline(always)]
+pub fn object_raise_peer_user_signal(object_handle: u32) -> Result<()> {
+    SysCall::object_raise_peer_user_signal(object_handle)
+}
+
 #[inline(always)]
 pub fn debug_putc(c: char) -> Result<u32> {
     SysCall::debug_putc(c.into())
