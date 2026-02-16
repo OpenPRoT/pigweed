@@ -129,6 +129,18 @@ pub trait KernelObject<K: Kernel>: Any + Send + Sync {
     fn interrupt_ack(&self, kernel: K, signal_mask: Signals) -> Result<()> {
         Err(Error::Unimplemented)
     }
+
+    /// Raise the USER signal on the peer's object.
+    ///
+    /// For channel objects, this raises USER on the paired peer (initiator ↔ handler).
+    ///
+    /// # Errors
+    /// - `InvalidArgument` if the object does not support peer signaling
+    /// - `FailedPrecondition` if there is no active peer (e.g., no transaction)
+    #[allow(unused_variables)]
+    fn raise_peer_user_signal(&self, kernel: K) -> Result<()> {
+        Err(Error::InvalidArgument)
+    }
 }
 
 trait WaiterState<K: Kernel> {
@@ -250,6 +262,7 @@ impl<K: Kernel> ObjectBaseState<K> {
             waiters: RandomAccessForeignList::new(),
         }
     }
+
 }
 
 impl<K: Kernel> WaiterState<K> for ObjectBaseState<K> {
@@ -331,7 +344,7 @@ impl<K: Kernel> ObjectBase<K> {
     ) -> Result<WaitReturn> {
         let state = self.state.lock(kernel);
 
-        // Skip waiting if signals are already pending.
+        // Skip waiting if any of the requested signals are already pending.
         if state.active_signals.intersects(signal_mask) {
             return Ok(WaitReturn {
                 user_data: 0,
@@ -345,6 +358,17 @@ impl<K: Kernel> ObjectBase<K> {
     pub fn signal<F: Fn(Signals) -> Signals>(&self, kernel: K, update_fn: F) {
         let mut state = self.state.lock(kernel);
         state.active_signals = update_fn(state.active_signals);
+        self.signal_impl(kernel, state);
+    }
+
+    /// Raise additional signals on this object (OR with existing signals).
+    ///
+    /// Unlike `signal()`, this preserves existing signals and adds new ones.
+    /// This is the correct method for raising USER or other notification signals
+    /// without disturbing READABLE/WRITEABLE state.
+    pub fn raise(&self, kernel: K, signals_to_raise: Signals) {
+        let mut state = self.state.lock(kernel);
+        state.active_signals |= signals_to_raise;
         self.signal_impl(kernel, state);
     }
 

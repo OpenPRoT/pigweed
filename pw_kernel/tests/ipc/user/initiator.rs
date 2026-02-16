@@ -16,6 +16,7 @@
 
 use app_initiator::handle;
 use pw_status::{Error, Result, StatusCode};
+use userspace::syscall::Signals;
 use userspace::time::Instant;
 use userspace::{entry, syscall};
 
@@ -75,6 +76,17 @@ fn test_uppercase_ipcs() -> Result<()> {
             return Err(Error::Unknown);
         }
     }
+
+    // Test raise_peer_user_signal: signal the handler and wait for the echo back.
+    // This exercises the initiator→handler direction, then the handler→initiator direction.
+    pw_log::info!("Testing raise_peer_user_signal");
+    syscall::raise_peer_user_signal(handle::IPC).map_err(|_| Error::Internal)?;
+    let wait_return = syscall::object_wait(handle::IPC, Signals::USER, Instant::MAX)
+        .map_err(|_| Error::Internal)?;
+    if !wait_return.pending_signals.contains(Signals::USER) {
+        return Err(Error::Internal);
+    }
+    pw_log::info!("raise_peer_user_signal round-trip OK");
 
     Ok(())
 }
